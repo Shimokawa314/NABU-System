@@ -96,8 +96,13 @@
   .mini { font-size: 12px; color: var(--muted); white-space: nowrap; }
 
   /* ランキングの操作部 */
-  .chips { display: flex; gap: 8px; overflow-x: auto; margin: 0 -16px; padding: 0 16px 2px; scrollbar-width: none; }
-  .chips::-webkit-scrollbar { display: none; }
+  .store-pick { position: relative; display: block; }
+  .store-pick select {
+    width: 100%; height: 44px; padding: 0 40px 0 14px; border-radius: 12px; cursor: pointer;
+    border: 1px solid var(--line); background: var(--card); color: var(--text);
+    font: inherit; font-size: 15px; font-weight: 700; -webkit-appearance: none; appearance: none;
+  }
+  .store-pick svg { position: absolute; right: 14px; top: 50%; width: 18px; height: 18px; margin-top: -9px; stroke: var(--muted); pointer-events: none; }
   .chip {
     flex: none; height: 36px; padding: 0 14px; border-radius: 999px; cursor: pointer;
     border: 1px solid var(--line); background: var(--card); color: var(--sub); font-size: 13px; font-weight: 500;
@@ -179,6 +184,20 @@
   .store.open { border-color: var(--warn-line); }
   .who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .who .name { font-size: 15px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* 店名・名前・成績の3段：行間を詰めて1つのまとまりに見せる */
+  .who .name { line-height: 1.25; }
+  .who .shop { font-size: 10.5px; line-height: 1.2; letter-spacing: 0.03em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 2px; }
+  .who .shop + .name + .meta { margin-top: 2px; }
+  /* 名前と金額の高さ（ベースライン）をそろえる：行を「順位｜文字｜金額」の格子にして、名前と金額を同じ段に置く */
+  .row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px; row-gap: 0; align-items: center; }
+  .row .rankcol { grid-column: 1; grid-row: 1 / span 3; }
+  .row .who, .row .valcol { display: contents; }
+  .row .shop { grid-column: 2 / span 2; grid-row: 1; }
+  .row .name { grid-column: 2; grid-row: 2; align-self: baseline; }
+  .row .val { grid-column: 3; grid-row: 2; align-self: baseline; justify-self: end; line-height: 1.05; }
+  .row .meta { grid-column: 2; grid-row: 3; align-self: start; }
+  .row .dv { grid-column: 3; grid-row: 3; justify-self: end; align-self: start; margin-top: 3px; }
+  .t1 .shop { color: #6B5A33; }
   .who .meta { font-size: 11px; color: var(--muted); line-height: 1.45; }
   .who .meta .nw { white-space: nowrap; margin-right: 8px; display: inline-block; }
   .val { font-family: var(--num); font-weight: 600; font-size: 24px; flex: none; }
@@ -214,7 +233,7 @@
   .tabbar button {
     border: none; background: transparent; color: var(--muted); cursor: pointer;
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
-    font-size: 11px; font-weight: 700;
+    font-size: 10px; font-weight: 700; letter-spacing: 0.06em;
   }
   .tabbar svg { width: 22px; height: 22px; stroke: currentColor; }
   .tabbar button[aria-current="page"] { color: var(--accent); }
@@ -249,7 +268,7 @@
 <header class="top">
   <div class="wrap">
     <div>
-      <h1 id="title">店舗</h1>
+      <h1 id="title">STORE</h1>
       <p id="sub">読み込み中…</p>
     </div>
     <button class="icon-btn" id="reload" aria-label="最新の数字に更新">
@@ -264,19 +283,19 @@
   <div class="wrap">
     <button data-tab="stores">
       <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21h18"/><path d="M5 21V9l7-5 7 5v12"/><path d="M10 21v-6h4v6"/></svg>
-      店舗
+      STORE
     </button>
     <button data-tab="monthly">
       <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18"/><path d="M8 3v4"/><path d="M16 3v4"/></svg>
-      月間
+      MONTHLY
     </button>
     <button data-tab="annual">
       <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8"/><path d="M12 17v4"/><path d="M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 6h3v2a3 3 0 0 1-3 3"/><path d="M7 6H4v2a3 3 0 0 0 3 3"/></svg>
-      年間
+      ANNUAL
     </button>
     <button data-tab="settings">
       <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-      設定
+      SETTING
     </button>
   </div>
 </nav>
@@ -286,7 +305,7 @@
 <script>
 'use strict';
 
-const APP_VERSION = '0.18';
+const APP_VERSION = '0.23';
 
 /* =========================================================
  * データ取得
@@ -429,9 +448,9 @@ const FIELDS = [
   { field: 'sales', short: '売上' },
   { field: 'kumi', short: '組' },
   { field: 'shinki', short: '新' },
-  { field: 'r', short: 'リピート' }
+  { field: 'r', short: 'R' }
 ];
-const TAB_TITLES = { stores: '店舗', monthly: '月間', annual: '年間', settings: '設定' };
+const TAB_TITLES = { stores: 'STORE', monthly: 'MONTHLY', annual: 'ANNUAL', settings: 'SETTING' };
 const RANK_TABS = ['monthly', 'annual'];
 const STORAGE_KEY = 'uriage_number_v1';
 
@@ -622,21 +641,20 @@ function viewRanking(kind) {
   const q = r.q.trim();
   const shown = q ? ranked.filter(p => p.name.includes(q)) : ranked;
 
-  const chips = [{ id: 'all', name: '全店合同' }, ...d.stores].map(s =>
-    `<button class="chip" data-act="store" data-v="${esc(s.id)}" aria-pressed="${r.store === s.id}">${esc(s.name)}</button>`).join('');
+  const storeOpts = [{ id: 'all', name: '全店合同' }, ...d.stores].map(s =>
+    `<option value="${esc(s.id)}"${r.store === s.id ? ' selected' : ''}>${esc(s.name)}</option>`).join('');
   const seg = METRICS.map(m =>
     `<button data-act="metric" data-v="${m.key}" aria-pressed="${r.metric === m.key}">${m.label}</button>`).join('');
 
   const others = FIELDS.filter(f => f.field !== metric.field);
   const rows = shown.map(p => {
     const parts = [];
-    if (r.store === 'all') parts.push(storeName(p.storeId));
     for (const f of others) parts.push(`${f.short} ${fmt(f.field, p[f.field])}`);
     const meta = parts.map(t => `<span class="nw">${esc(t)}</span>`).join('');
     return `
       <div class="row${tierClass(p.rank)}">${p.rank === 1 ? CROWN : ''}
         ${rankCol(p, prevMap)}
-        <div class="who"><span class="name">${esc(p.name)}</span><span class="meta">${meta}</span></div>
+        <div class="who">${r.store === 'all' ? `<span class="shop">${esc(storeName(p.storeId))}</span>` : ''}<span class="name">${esc(p.name)}</span><span class="meta">${meta}</span></div>
         <div class="valcol"><span class="val">${fmt(metric.field, p[metric.field])}</span>${deltaHtml(metric.field, p)}</div>
       </div>`;
   }).join('');
@@ -650,7 +668,10 @@ function viewRanking(kind) {
 
   return `
     <div class="stack ${period}">
-      <div class="chips" role="group" aria-label="店舗で絞り込み">${chips}</div>
+      <label class="store-pick">
+        <select data-act="store" aria-label="店舗で絞り込み">${storeOpts}</select>
+        <svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </label>
       <div class="seg" role="group" aria-label="並び順">${seg}</div>
       <label class="search">
         <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
@@ -748,13 +769,9 @@ $('#view').addEventListener('click', e => {
   }
   const r = state.rank[state.tab];
   if (!r) return;
-  if (b.dataset.act === 'store') r.store = b.dataset.v;
   if (b.dataset.act === 'metric') r.metric = b.dataset.v;
   persist();
-  const scrollX = document.querySelector('.chips')?.scrollLeft || 0;
   render();
-  const chips = document.querySelector('.chips');
-  if (chips) chips.scrollLeft = scrollX;
 });
 
 $('#view').addEventListener('input', e => {
@@ -762,15 +779,21 @@ $('#view').addEventListener('input', e => {
   const r = state.rank[state.tab];
   r.q = e.target.value;
   const pos = e.target.selectionStart;
-  const scrollX = document.querySelector('.chips')?.scrollLeft || 0;
   render();
   const input = document.querySelector('input[data-act="search"]');
   input.focus();
   try { input.setSelectionRange(pos, pos); } catch (err) { /* 何もしない */ }
-  document.querySelector('.chips').scrollLeft = scrollX;
 });
 
 $('#view').addEventListener('change', e => {
+  if (e.target.dataset.act === 'store') {
+    const r = state.rank[state.tab];
+    if (!r) return;
+    r.store = e.target.value;
+    persist();
+    render();
+    return;
+  }
   if (e.target.dataset.act !== 'auto') return;
   state.settings.autoRefresh = Number(e.target.value);
   persist();
