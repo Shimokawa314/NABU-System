@@ -96,6 +96,9 @@
   .mini { font-size: 12px; color: var(--muted); white-space: nowrap; }
 
   /* ランキングの操作部 */
+  .picks { display: flex; gap: 8px; }
+  .picks .store-pick { flex: 1.3; min-width: 0; }
+  .picks .month-pick { flex: 1; }
   .store-pick { position: relative; display: block; }
   .store-pick select {
     width: 100%; height: 44px; padding: 0 40px 0 14px; border-radius: 12px; cursor: pointer;
@@ -305,7 +308,7 @@
 <script>
 'use strict';
 
-const APP_VERSION = '0.23';
+const APP_VERSION = '0.24';
 
 /* =========================================================
  * データ取得
@@ -320,8 +323,10 @@ const APP_VERSION = '0.23';
  *   monthly: [{ name, storeId, jr, sales, kumi, shinki, r, prev }],
  *   annual:  [{ name, storeId, jr, sales, kumi, shinki, r, prev }]
  *   jr:   Jrランキングの対象者なら true（対象はエクセル側で管理）
- *   prev: 前日時点の { sales, kumi, shinki, r }。前日にいなかった人は null（NEW表示）
+ *   prev: 24時間前の { sales, kumi, shinki, r }。24時間前にいなかった人は null（NEW表示）
  *   stores にも prev を付ける
+ *   compare: { at: 比べている時刻, monthly/annual/stores: 矢印を出してよいか } または null（記録がまだない）
+ *   history: [{ ym, label }] 過去の月（新しい順）。中身は fetchMonth(ym) で取りに行く
  * }
  * ========================================================= */
 const CONN_KEY = 'uriage_number_conn_v1';
@@ -356,6 +361,21 @@ const DataSource = {
     if (body.error === 'unauthorized') throw new ApiError('unauthorized', 'トークンが違います。設定から入れ直してください。');
     if (body.error === 'locked') throw new ApiError('locked', body.message || 'しばらく受け付けを止めています。時間をおいてお試しください。');
     if (body.error) throw new ApiError('bad', body.message || 'エラーが起きました');
+    return body;
+  },
+  /* 過去の月の最終成績 { ym, label, people: [{ name, storeId, jr, sales, kumi, shinki, r }] } */
+  async fetchMonth(ym) {
+    const c = loadConn();
+    if (c.demo) { await new Promise(res => setTimeout(res, 300)); return makeDummyMonth(ym); }
+    let res;
+    try {
+      res = await fetch(c.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ token: c.token, action: 'month', ym }) });
+    } catch (e) {
+      throw new ApiError('network', '通信できませんでした。');
+    }
+    let body;
+    try { body = await res.json(); } catch (e) { throw new ApiError('bad', '接続先から正しい返事がありませんでした。'); }
+    if (body.error) throw new ApiError(body.error, body.message || 'エラーが起きました');
     return body;
   }
 };
@@ -423,14 +443,35 @@ function makeDummyData() {
       s.prev[k] = mine.reduce((a, p) => a + (p.prev ? p.prev[k] : 0), 0);
     }
   }
+  const hist = [];
+  for (let i = 1; i <= 12; i++) {
+    const d = new Date(2026, 10 - i, 1);
+    hist.push({ ym: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`, label: `${d.getFullYear()}年${d.getMonth() + 1}月` });
+  }
   return {
     updatedAt: new Date().toISOString(),
-    baseAt: '',
+    compare: { at: new Date(Date.now() - 86400000).toISOString(), monthly: true, annual: true, stores: true },
+    history: hist,
     month: { label: '11月' },
     year: { label: '2026年', period: '1月〜11月', ready: true },
     storeMonth: { label: '11月', range: '', bizDate: '' },
     stores, monthly, annual
   };
+}
+
+function makeDummyMonth(ym) {
+  let seed = Number(ym.replace('-', ''));
+  const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const ids = ['dears-okinawa', '4nine', 'gently-okinawa', 'storme', 'miracle-candy', 'dears-kumamoto'];
+  const people = [];
+  for (let i = 0; i < 55; i++) {
+    people.push({
+      name: 'スタッフ' + String(i + 1).padStart(2, '0'), storeId: ids[i % ids.length], jr: rnd() < 0.3,
+      sales: Math.round((300000 + rnd() * 3000000) / 100) * 100, kumi: Math.round(5 + rnd() * 45),
+      shinki: Math.floor(rnd() * 12), r: Math.floor(rnd() * 7)
+    });
+  }
+  return { ym, label: `${Number(ym.slice(0, 4))}年${Number(ym.slice(5))}月`, people };
 }
 
 /* =========================================================
@@ -461,10 +502,13 @@ const state = {
   loading: false,
   error: null,
   rank: {
-    monthly: { store: 'all', metric: 'sales', q: '' },
+    monthly: { store: 'all', metric: 'sales', q: '', ym: '' }, // ym: '' は今の月
     annual: { store: 'all', metric: 'sales', q: '' }
   },
-  settings: { autoRefresh: saved.autoRefresh ?? 5 }
+  settings: { autoRefresh: saved.autoRefresh ?? 5 },
+  months: {},        // 過去の月の最終成績（ym → データ）
+  monthLoading: '',  // 読み込み中の月
+  monthError: ''
 };
 if (saved.rank) {
   for (const k of RANK_TABS) {
@@ -535,6 +579,7 @@ function prevRanks(pool, field) {
   return map;
 }
 function moveHtml(p, prevMap) {
+  if (!prevMap) return ''; // 比べる記録がない、または月が変わったばかり
   if (!p.prev) return '<span class="mv new" aria-label="前日はランク外">NEW</span>';
   const before = prevMap.get(keyOf(p));
   const diff = before - p.rank;
@@ -542,13 +587,13 @@ function moveHtml(p, prevMap) {
   if (diff < 0) return `<span class="mv down" aria-label="前日から${-diff}つ下降">▼${-diff}</span>`;
   return '<span class="mv same" aria-label="前日と同じ順位">―</span>';
 }
-/* 起点から増えた（減った）数字。変わっていなければ何も出さない */
+/* 24時間前から増えた数字。増えていなければ（0やマイナスは入力ミスなので）何も出さない */
 function deltaHtml(field, p) {
   if (!p.prev) return '';
   const dv = (p[field] || 0) - (p.prev[field] || 0);
-  if (!dv) return '';
-  const txt = field === 'sales' ? yen(Math.abs(dv)) : int(Math.abs(dv));
-  return `<span class="dv ${dv > 0 ? 'up' : 'down'}">${dv > 0 ? '+' : '−'}${txt}</span>`;
+  if (dv <= 0) return '';
+  const txt = field === 'sales' ? yen(dv) : int(dv);
+  return `<span class="dv up">+${txt}</span>`;
 }
 const rankCol = (p, prevMap) => `<div class="rankcol"><span class="rank">${p.rank}</span>${moveHtml(p, prevMap)}</div>`;
 
@@ -576,7 +621,12 @@ function render() {
   }
   const upd = '更新 ' + hhmm(d.updatedAt);
   if (state.tab === 'stores') { $('#sub').textContent = `${d.storeMonth.label || d.month.label}・${upd}`; $('#view').innerHTML = viewStores(d); }
-  if (state.tab === 'monthly') { $('#sub').textContent = `${d.month.label}・${upd}`; $('#view').innerHTML = viewRanking('monthly'); }
+  if (state.tab === 'monthly') {
+    const ym = state.rank.monthly.ym;
+    const h = ym ? (d.history || []).find(x => x.ym === ym) : null;
+    $('#sub').textContent = h ? `${h.label}・最終成績` : `${d.month.label}・${upd}`;
+    $('#view').innerHTML = viewRanking('monthly');
+  }
   if (state.tab === 'annual') {
     $('#sub').textContent = d.year.ready ? `${d.year.label} ${d.year.period}・${upd}` : '準備中';
     $('#view').innerHTML = d.year.ready ? viewRanking('annual') : `<div class="card prep"><b>年間ランキングは準備中です</b><p class="note">${esc(d.year.note || '')}</p></div>`;
@@ -589,7 +639,7 @@ function viewStores(d) {
   const working = d.stores.filter(s => s.status !== 'off').length;
   const done = d.stores.filter(s => s.status === 'done').length;
   const off = d.stores.length - working;
-  const storePrev = prevRanks(d.stores, 'sales');
+  const storePrev = d.compare && d.compare.stores ? prevRanks(d.stores, 'sales') : null;
   const cards = rankList(d.stores, 'sales').map(s => `
     <div class="store ${s.status}${tierClass(s.rank)}">${s.rank === 1 ? CROWN : ''}
       ${rankCol(s, storePrev)}
@@ -611,7 +661,7 @@ function viewStores(d) {
         <div class="num total-sales">${yen(sum('sales'))}</div>
         ${(() => { const withPrev = d.stores.filter(s => s.prev); if (!withPrev.length) return '';
           const dv = withPrev.reduce((a, s) => a + s.sales - s.prev.sales, 0);
-          return dv ? `<span class="dv total ${dv > 0 ? 'up' : 'down'}">${dv > 0 ? '+' : '−'}${yen(Math.abs(dv))}（${baseLabel(d)}から）</span>` : ''; })()}
+          return dv > 0 ? `<span class="dv total up">+${yen(dv)}（${cmpLabel(d)}）</span>` : ''; })()}
         <div class="kpis">
           <div><span class="label">組数</span><span class="num">${int(sum('kumi'))}</span></div>
           <div><span class="label">新規</span><span class="num">${int(sum('shinki'))}</span></div>
@@ -633,16 +683,24 @@ function viewRanking(kind) {
   const metric = METRICS.find(m => m.key === r.metric) || METRICS[0];
   const isJr = !!metric.only;
   const period = kind;
-  const all = period === 'monthly' ? d.monthly : d.annual;
+  // 月間で過去の月を選んでいるときは、その月の最終成績（矢印・増減なし）
+  const pastYm = kind === 'monthly' ? r.ym : '';
+  const past = pastYm ? state.months[pastYm] : null;
+  const monthPick = kind === 'monthly' ? monthPickHtml(d, r) : '';
+  if (pastYm && !past) {
+    const msg = state.monthError ? esc(state.monthError) : '読み込み中…';
+    return `<div class="stack ${period}"><div class="picks">${monthPick}${storePickHtml(d, r)}</div><p class="empty">${msg}</p></div>`;
+  }
+  const all = past ? past.people : period === 'monthly' ? d.monthly : d.annual;
   let pool = r.store === 'all' ? all : all.filter(p => p.storeId === r.store);
   if (metric.only) pool = pool.filter(p => p[metric.only]);
   const ranked = rankList(pool, metric.field);
-  const prevMap = prevRanks(pool, metric.field);
+  const showMoves = !past && d.compare && d.compare[kind];
+  const prevMap = showMoves ? prevRanks(pool, metric.field) : null;
+  const showDelta = !past && !!d.compare;
   const q = r.q.trim();
   const shown = q ? ranked.filter(p => p.name.includes(q)) : ranked;
 
-  const storeOpts = [{ id: 'all', name: '全店合同' }, ...d.stores].map(s =>
-    `<option value="${esc(s.id)}"${r.store === s.id ? ' selected' : ''}>${esc(s.name)}</option>`).join('');
   const seg = METRICS.map(m =>
     `<button data-act="metric" data-v="${m.key}" aria-pressed="${r.metric === m.key}">${m.label}</button>`).join('');
 
@@ -655,7 +713,7 @@ function viewRanking(kind) {
       <div class="row${tierClass(p.rank)}">${p.rank === 1 ? CROWN : ''}
         ${rankCol(p, prevMap)}
         <div class="who">${r.store === 'all' ? `<span class="shop">${esc(storeName(p.storeId))}</span>` : ''}<span class="name">${esc(p.name)}</span><span class="meta">${meta}</span></div>
-        <div class="valcol"><span class="val">${fmt(metric.field, p[metric.field])}</span>${deltaHtml(metric.field, p)}</div>
+        <div class="valcol"><span class="val">${fmt(metric.field, p[metric.field])}</span>${showDelta ? deltaHtml(metric.field, p) : ''}</div>
       </div>`;
   }).join('');
 
@@ -663,15 +721,15 @@ function viewRanking(kind) {
   const left = period === 'annual'
     ? `<span><span class="period">${esc(d.year.period)} 累計</span>　${esc(scope)} ${ranked.length}名</span>`
     : `<span>${esc(scope)} ${ranked.length}名</span>`;
-  const right = q ? `<span>「${esc(q)}」${shown.length}件</span>` : `<span>${isJr ? 'Jr対象者の売上' : metric.label}順・矢印と増減は${baseLabel(d)}から</span>`;
+  const order = `${isJr ? 'Jr対象者の売上' : metric.label}順`;
+  const right = q ? `<span>「${esc(q)}」${shown.length}件</span>`
+    : past ? `<span>${esc(past.label)}の最終成績・${order}</span>`
+    : `<span>${order}・${cmpLabel(d)}</span>`;
   const emptyMsg = isJr && !pool.length ? 'Jrの対象者がいません' : '該当する人がいません';
 
   return `
     <div class="stack ${period}">
-      <label class="store-pick">
-        <select data-act="store" aria-label="店舗で絞り込み">${storeOpts}</select>
-        <svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
-      </label>
+      <div class="picks">${monthPick}${storePickHtml(d, r)}</div>
       <div class="seg" role="group" aria-label="並び順">${seg}</div>
       <label class="search">
         <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
@@ -680,6 +738,18 @@ function viewRanking(kind) {
       <div class="list-meta">${left}${right}</div>
       <div class="rows">${rows || `<p class="empty">${emptyMsg}</p>`}</div>
     </div>`;
+}
+
+const CHEVRON = '<svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+function storePickHtml(d, r) {
+  const opts = [{ id: 'all', name: '全店合同' }, ...d.stores].map(s =>
+    `<option value="${esc(s.id)}"${r.store === s.id ? ' selected' : ''}>${esc(s.name)}</option>`).join('');
+  return `<label class="store-pick"><select data-act="store" aria-label="店舗で絞り込み">${opts}</select>${CHEVRON}</label>`;
+}
+function monthPickHtml(d, r) {
+  const list = [{ ym: '', label: `${d.month.label}（今月）` }, ...(d.history || [])];
+  const opts = list.map(m => `<option value="${esc(m.ym)}"${r.ym === m.ym ? ' selected' : ''}>${esc(m.label)}</option>`).join('');
+  return `<label class="store-pick month-pick"><select data-act="month" aria-label="見る月">${opts}</select>${CHEVRON}</label>`;
 }
 
 function viewSettings(d) {
@@ -692,7 +762,7 @@ function viewSettings(d) {
         <div class="card">
           <div class="set-item"><span>取得元</span>${DataSource.mode === 'dummy' ? '<span class="badge open">仮データで表示中</span>' : '<span class="badge done">接続済み</span>'}</div>
           <div class="set-item"><span>台帳の最終取り込み</span><span class="v">${fmtStamp(d.updatedAt)}</span></div>
-          <div class="set-item"><span>矢印の起点</span><span class="v">${d.baseAt ? esc(d.baseAt) : 'まだありません'}</span></div>
+          <div class="set-item"><span>比べている時刻</span><span class="v">${d.compare ? fmtStamp(d.compare.at) : '記録中（24時間後から）'}</span></div>
           <div class="set-item"><span>接続</span><button class="chip" data-act="reset-conn">設定し直す</button></div>
         </div>
       </div>
@@ -726,9 +796,10 @@ function viewSetup() {
     </div>`;
 }
 
-function baseLabel(d) {
-  const m = String(d.baseAt || '').match(/(\d{1,2}):(\d{2})$/);
-  return m ? `${Number(m[1])}時` : '6時';
+/* 何と比べているか。例：24時間前（12/29 23:00）と比較 */
+function cmpLabel(d) {
+  if (!d.compare) return '比較は記録が24時間分たまってから';
+  return `${fmtStamp(d.compare.at)}と比較`;
 }
 function fmtStamp(iso) {
   if (!iso) return '―';
@@ -786,6 +857,13 @@ $('#view').addEventListener('input', e => {
 });
 
 $('#view').addEventListener('change', e => {
+  if (e.target.dataset.act === 'month') {
+    state.rank.monthly.ym = e.target.value;
+    state.monthError = '';
+    render();
+    if (e.target.value && !state.months[e.target.value]) loadMonth(e.target.value);
+    return;
+  }
   if (e.target.dataset.act === 'store') {
     const r = state.rank[state.tab];
     if (!r) return;
@@ -815,7 +893,12 @@ async function load(manual) {
     state.data = await DataSource.fetch();
     state.fetchedAt = Date.now();
     state.error = null; state.errorCode = null;
-    if (manual) toast('最新の数字に更新しました');
+    if (manual) {
+      state.months = {};
+      const ym = state.rank.monthly.ym;
+      if (ym) loadMonth(ym);
+      toast('最新の数字に更新しました');
+    }
   } catch (err) {
     state.errorCode = err.code || 'network';
     state.error = err.message || 'データを取得できませんでした。';
@@ -823,6 +906,20 @@ async function load(manual) {
     toast(err.code === 'unauthorized' ? 'トークンが違います' : '更新できませんでした');
   } finally {
     state.loading = false;
+    render();
+  }
+}
+
+async function loadMonth(ym) {
+  if (state.monthLoading === ym) return;
+  state.monthLoading = ym;
+  try {
+    state.months[ym] = await DataSource.fetchMonth(ym);
+  } catch (err) {
+    state.monthError = err.message || '読み込めませんでした。';
+    toast('過去の月を読み込めませんでした');
+  } finally {
+    state.monthLoading = '';
     render();
   }
 }
