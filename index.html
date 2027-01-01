@@ -308,7 +308,7 @@
 <script>
 'use strict';
 
-const APP_VERSION = '0.24';
+const APP_VERSION = '0.26';
 
 /* =========================================================
  * データ取得
@@ -452,7 +452,7 @@ function makeDummyData() {
     updatedAt: new Date().toISOString(),
     compare: { at: new Date(Date.now() - 86400000).toISOString(), monthly: true, annual: true, stores: true },
     history: hist,
-    month: { label: '11月' },
+    month: { label: '11月', waiting: [], carryFrom: '' },
     year: { label: '2026年', period: '1月〜11月', ready: true },
     storeMonth: { label: '11月', range: '', bizDate: '' },
     stores, monthly, annual
